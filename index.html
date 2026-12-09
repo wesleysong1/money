@@ -315,8 +315,8 @@ var NOW=new Date(),TODAY=dstr(NOW),TODAY_YM=TODAY.slice(0,7),PREV_YM=Core.addMon
 var WD=['일','월','화','수','목','금','토'];
 var TABS=['input','history','month','year','setup'];
 var FALLBACK={v:1,groups:[],pays:[],incomes:[],budget:[]};
-var S={tab:'input',view:TODAY_YM,year:NOW.getFullYear(),cfg:null,ready:false,fail:null,busy:0,api:'',fixedApi:false,months:{},filter:'',q:'',yearData:null,yearState:'idle',url:'',lastSync:0};
-var addForm=null,toastTimer=null,BUILD='12-09 20:43';
+var S={tab:'input',view:TODAY_YM,year:NOW.getFullYear(),cfg:null,ready:false,fail:null,busy:0,api:'',fixedApi:false,syncing:false,seq:0,months:{},filter:'',q:'',yearData:null,yearState:'idle',url:'',lastSync:0};
+var addForm=null,toastTimer=null,BUILD='12-09 20:47';
 
 function cfg(){return S.cfg||FALLBACK}
 function mstate(k){return S.months[k]||(S.months[k]={data:null,loaded:false,loading:false,error:false})}
@@ -358,7 +358,24 @@ function gateSubmit(){
   S.api=url;$('#gateGo').disabled=true;$('#gateErr').hidden=true;
   post({fn:'boot',args:[TODAY_YM]}).then(function(r){store('ledger.api',url);$('#gate').hidden=true;applyBoot(r)},function(e){gateErr(errText(e))});
 }
-function setBusy(d){S.busy=Math.max(0,S.busy+d);$('#sync').hidden=S.busy<=0}
+function syncLabel(){var el=$('#sync');el.textContent=S.busy>0?'저장 중…':'확인 중…';el.hidden=!(S.busy>0||S.syncing)}
+function setBusy(d){S.busy=Math.max(0,S.busy+d);syncLabel()}
+/* 마지막으로 본 장부를 기기에 남겨 두었다가, 다음에 열 때 먼저 보여 주고 뒤에서 새로 받아 온다 */
+function saveCache(){
+  var a=S.months[TODAY_YM],b=S.months[PREV_YM];
+  if(!S.cfg||!a||!a.data)return;
+  function tidy(d){var o=clone(d);Object.keys(o.items||{}).forEach(function(id){if(id.indexOf('tmp')===0)delete o.items[id]});return o}
+  store('ledger.cache',JSON.stringify({api:S.api,config:S.cfg,url:S.url,months:[tidy(a.data)].concat(b&&b.data?[tidy(b.data)]:[])}));
+}
+function loadCache(){
+  try{
+    var c=JSON.parse(stored('ledger.cache')||'null');
+    if(!c||c.api!==S.api||!c.config||!c.config.groups)return false;
+    S.cfg=c.config;S.url=c.url||'';S.ready=true;
+    (c.months||[]).forEach(function(d){if(d&&(d.ym===TODAY_YM||d.ym===PREV_YM))putMonths([d])});
+    return true;
+  }catch(e){return false}
+}
 function putMonths(list){(list||[]).forEach(function(d){if(!d||!d.ym)return;var st=mstate(d.ym);st.data=d;st.loaded=true;st.loading=false;st.error=false})}
 function watch(k,force){
   var st=mstate(k);
@@ -366,28 +383,30 @@ function watch(k,force){
   st.loading=true;
   call('month',k).then(function(d){putMonths([d]);render('month')},function(){st.loading=false;st.error=true;st.loaded=true;render('month')});
 }
-function applyBoot(r){
-  S.cfg=r.config;S.url=r.url||'';S.ready=true;S.fail=null;S.lastSync=Date.now();
-  Object.keys(S.months).forEach(function(k){S.months[k].loaded=false;S.months[k].loading=false});
-  putMonths(r.months);
+function applyBoot(r,seq){
+  var raced=seq!=null&&seq!==S.seq;
+  S.cfg=r.config;S.url=r.url||'';S.ready=true;S.fail=null;S.lastSync=Date.now();S.syncing=false;syncLabel();
+  Object.keys(S.months).forEach(function(k){if(raced&&(k===TODAY_YM||k===PREV_YM))return;S.months[k].loaded=false;S.months[k].loading=false});
+  if(raced){watch(TODAY_YM,true);watch(PREV_YM,true)}else putMonths(r.months);
   if(S.view!==TODAY_YM&&S.view!==PREV_YM)watch(S.view,true);
   if(S.tab==='year')loadYear();
-  $('#refresh').disabled=false;render('all');
+  $('#refresh').disabled=false;render('all');saveCache();
   if(r.added>0)toast('고정지출 '+r.added+'건을 자동으로 기록했어요.');
 }
 function boot(){
   if(!S.api){openGate();return Promise.resolve()}
-  $('#refresh').disabled=true;
-  return call('boot',TODAY_YM).then(applyBoot,function(e){$('#refresh').disabled=false;S.fail=errText(e);render('all')});
+  var seq=S.seq;
+  $('#refresh').disabled=true;S.syncing=true;syncLabel();
+  return call('boot',TODAY_YM).then(function(r){applyBoot(r,seq)},function(e){$('#refresh').disabled=false;S.syncing=false;syncLabel();S.fail=errText(e);render('all')});
 }
 /* 저장 요청: 돌아온 달 자료와 설정으로 화면을 다시 그린다 */
 function mutate(fn,args){
-  setBusy(1);
+  S.seq++;setBusy(1);
   return call.apply(null,[fn].concat(args)).then(function(r){
     setBusy(-1);
     if(r&&r.months)putMonths(r.months);
     if(r&&r.config)S.cfg=r.config;
-    S.lastSync=Date.now();render('all');return r;
+    S.lastSync=Date.now();render('all');saveCache();return r;
   },function(e){setBusy(-1);throw e});
 }
 
@@ -402,7 +421,7 @@ function makeForm(root,pfx,opt){
   var st={g:null,s:null,p:null,wg:null,wp:null};
   root.innerHTML=
     '<div class="amt"><label for="'+pfx+'amt">금액</label><div class="amt-line"><input id="'+pfx+'amt" class="num" inputmode="numeric" autocomplete="off" placeholder="0" enterkeyhint="done"><span>원</span></div></div>'+
-    '<div class="fld"><label for="'+pfx+'txt">내용</label><input id="'+pfx+'txt" type="text" autocomplete="off" maxlength="60" placeholder="예: 마트 장보기"></div>'+
+    '<div class="fld"><label for="'+pfx+'txt">내용</label><input id="'+pfx+'txt" type="text" autocomplete="off" maxlength="60"></div>'+
     '<div class="fld"><span class="lab">분류</span><div class="chips" data-role="g"></div><div class="chips sub" data-role="s"></div></div>'+
     '<div class="fld"><span class="lab">결제수단</span><div class="paygrid" data-role="p"></div></div>'+
     (opt.rule?'<div class="fld"><span class="lab">기록하는 날</span><div class="rule-in"><select id="'+pfx+'kind" aria-label="주기"><option value="m">매달</option><option value="w">매주</option></select><select id="'+pfx+'n" aria-label="날"></select></div></div>':'<div class="fld"><label for="'+pfx+'date">날짜</label><div class="datebox"><span data-role="dlabel"></span><input id="'+pfx+'date" type="date"></div></div>')+
@@ -790,7 +809,7 @@ function bindUI(){
       else if(a==='regate')openGate();
       else if(a==='fixed-add')openFixed(null);
       else if(a==='copylink')copyLink();
-      else if(a==='logout')confirmSheet('연결 끊기','이 기기에 저장된 장부 주소를 지울까요? 장부의 기록은 그대로 남아요.','연결 끊기',function(){store('ledger.api',null);S.api='';S.ready=false;S.cfg=null;S.months={};openGate();render('all')});
+      else if(a==='logout')confirmSheet('연결 끊기','이 기기에 저장된 장부 주소를 지울까요? 장부의 기록은 그대로 남아요.','연결 끊기',function(){store('ledger.api',null);store('ledger.cache',null);S.api='';S.ready=false;S.cfg=null;S.months={};openGate();render('all')});
       else if(a==='income')openIncome();
       else if(a==='budget-month')openBudget('month');
       else if(a==='budget-default')openBudget('default');
@@ -828,7 +847,7 @@ showTab('input');
   S.fixedApi=!!fixed;
   S.api=fixed||stored('ledger.api')||(API_RE.test(fromLink)?fromLink:'');
   if(S.api&&!fixed)store('ledger.api',S.api);
-  if(S.api)boot();else openGate();
+  if(S.api){if(loadCache())render('all');boot()}else openGate();
   window.addEventListener('hashchange',function(){
     if(S.api)return;
     var h=(location.hash||'').match(/^#u=(.+)$/),u='';
