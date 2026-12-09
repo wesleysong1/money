@@ -76,7 +76,7 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .chips.sub{margin-top:8px;padding-top:8px;border-top:1px dashed var(--rule)}
 .chips.sub:empty{display:none}
 .rule-in{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.rule-in select,.sheet input[type=password]{width:100%;min-height:44px;border:1px solid var(--rule);border-radius:8px;background:var(--paper);padding:0 10px;font-size:16px}
+.rule-in select{width:100%;min-height:44px;border:1px solid var(--rule);border-radius:8px;background:var(--paper);padding:0 10px;font-size:16px}
 .linkbtn{display:flex;align-items:center;justify-content:center;text-decoration:none}
 .actions{display:flex;gap:8px}
 .actions .primary{flex:1}
@@ -242,14 +242,13 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
     <img src="apple-touch-icon.png" width="72" height="72" alt="">
     <h2>우리집 가계부</h2>
     <p id="gateMsg"></p>
-    <div id="gateUrlF"><label for="gateUrl">웹 앱 주소</label><input id="gateUrl" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></div>
-    <div><label for="gatePw">비밀번호</label><input id="gatePw" type="password" autocomplete="current-password"></div>
-    <div id="gatePw2F" hidden><label for="gatePw2">비밀번호 한 번 더</label><input id="gatePw2" type="password" autocomplete="new-password"></div>
+    <div><label for="gateUrl">웹 앱 주소</label><input id="gateUrl" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></div>
     <p class="err" id="gateErr" hidden></p>
     <button type="button" class="btn primary" id="gateGo">연결하기</button>
   </div>
 </div>
 
+<script src="config.js"></script>
 <script id="core">
 var Core=(function(){
   function pad(n){return n<10?'0'+n:''+n}
@@ -310,7 +309,7 @@ var NOW=new Date(),TODAY=dstr(NOW),TODAY_YM=TODAY.slice(0,7),PREV_YM=Core.addMon
 var WD=['일','월','화','수','목','금','토'];
 var TABS=['input','history','month','year','setup'];
 var FALLBACK={v:1,groups:[],pays:[],incomes:[],budget:[]};
-var S={tab:'input',view:TODAY_YM,year:NOW.getFullYear(),cfg:null,ready:false,fail:null,busy:0,api:'',pw:'',months:{},filter:'',q:'',yearData:null,yearState:'idle',url:'',lastSync:0};
+var S={tab:'input',view:TODAY_YM,year:NOW.getFullYear(),cfg:null,ready:false,fail:null,busy:0,api:'',fixedApi:false,months:{},filter:'',q:'',yearData:null,yearState:'idle',url:'',lastSync:0};
 var addForm=null,toastTimer=null;
 
 function cfg(){return S.cfg||FALLBACK}
@@ -329,11 +328,8 @@ function post(body){
 }
 function call(fn){
   var args=Array.prototype.slice.call(arguments,1);
-  if(!S.api||!S.pw)return Promise.reject({code:'nourl'});
-  return post({fn:fn,args:args,pw:S.pw}).catch(function(e){
-    if(e&&(e.code==='auth'||e.code==='nopw'))openGate(e.code==='auth'?'비밀번호가 바뀌었거나 맞지 않아요. 다시 입력해 주세요.':'');
-    throw e;
-  });
+  if(!S.api)return Promise.reject({code:'nourl'});
+  return post({fn:fn,args:args});
 }
 function errText(e){
   if(e&&e.net)return '장부에 연결하지 못했어요. 인터넷 연결을 확인해 주세요. 계속 안 되면 웹 앱 주소와 배포 설정(액세스 권한: 모든 사용자)을 확인해 주세요.';
@@ -343,35 +339,18 @@ function errText(e){
   return '요청을 처리하지 못했어요. 잠시 뒤에 새로고침해 주세요.';
 }
 
-/* ---------- 처음 연결 · 비밀번호 ---------- */
+/* ---------- 장부 주소를 모르는 기기에서만 한 번 묻는다 (config.js 에 주소가 있으면 나오지 않는다) ---------- */
 function openGate(msg){
-  $('#gate').hidden=false;
-  $('#gateUrl').value=S.api||'';
-  $('#gateUrlF').hidden=API_RE.test(S.api||'')&&!openGate.askUrl;
-  $('#gatePw').value='';$('#gatePw2').value='';$('#gatePw2F').hidden=true;
-  $('#gateMsg').textContent=msg||'구글 시트 장부에 연결해요. 한 번 연결하면 이 기기가 기억해요.';
+  $('#gate').hidden=false;$('#gateUrl').value=S.api||'';
+  $('#gateMsg').textContent=msg||'이 기기가 아직 장부 주소를 몰라요. Apps Script 배포 화면에서 복사한 웹 앱 주소를 한 번만 붙여 넣어 주세요.';
   $('#gateErr').hidden=true;$('#gateGo').disabled=false;
 }
 function gateErr(m){var e=$('#gateErr');e.textContent=m;e.hidden=false;$('#gateGo').disabled=false}
 function gateSubmit(){
-  var url=$('#gateUrl').value.trim(),pw=$('#gatePw').value,pw2=$('#gatePw2').value,making=!$('#gatePw2F').hidden;
-  if(!API_RE.test(url)){$('#gateUrlF').hidden=false;gateErr('웹 앱 주소는 https://script.google.com/macros/s/…/exec 처럼 생겼어요. 배포 화면에서 복사한 주소를 그대로 붙여 넣어 주세요.');return}
-  if(pw.length<6){gateErr('비밀번호는 6자 이상이에요.');return}
-  if(making&&pw!==pw2){gateErr('두 비밀번호가 서로 달라요.');return}
+  var url=$('#gateUrl').value.trim();
+  if(!API_RE.test(url)){gateErr('웹 앱 주소는 https://script.google.com/macros/s/…/exec 처럼 생겼어요. 배포 화면에서 복사한 주소를 그대로 붙여 넣어 주세요.');return}
   S.api=url;$('#gateGo').disabled=true;$('#gateErr').hidden=true;
-  post({fn:'auth_status'}).then(function(st){
-    if(!st.hasPassword&&!making){
-      $('#gatePw2F').hidden=false;$('#gateGo').disabled=false;
-      $('#gateMsg').textContent='이 장부에는 아직 비밀번호가 없어요. 같은 비밀번호를 한 번 더 적으면 그대로 정해져요.';
-      return null;
-    }
-    return (st.hasPassword?Promise.resolve():post({fn:'auth_set',args:[pw]})).then(function(){
-      return post({fn:'boot',args:[TODAY_YM],pw:pw});
-    }).then(function(r){
-      S.pw=pw;store('ledger.api',url);store('ledger.pw',pw);
-      openGate.askUrl=false;$('#gate').hidden=true;applyBoot(r);
-    });
-  }).catch(function(e){gateErr(e&&e.code==='auth'?'비밀번호가 맞지 않아요.':errText(e))});
+  post({fn:'boot',args:[TODAY_YM]}).then(function(r){store('ledger.api',url);$('#gate').hidden=true;applyBoot(r)},function(e){gateErr(errText(e))});
 }
 function setBusy(d){S.busy=Math.max(0,S.busy+d);$('#sync').hidden=S.busy<=0}
 function putMonths(list){(list||[]).forEach(function(d){if(!d||!d.ym)return;var st=mstate(d.ym);st.data=d;st.loaded=true;st.loading=false;st.error=false})}
@@ -391,13 +370,9 @@ function applyBoot(r){
   if(r.added>0)toast('고정지출 '+r.added+'건을 자동으로 기록했어요.');
 }
 function boot(){
-  if(!S.api||!S.pw){openGate();return Promise.resolve()}
+  if(!S.api){openGate();return Promise.resolve()}
   $('#refresh').disabled=true;
-  return call('boot',TODAY_YM).then(applyBoot,function(e){
-    $('#refresh').disabled=false;
-    if(e&&(e.code==='auth'||e.code==='nopw'))return;
-    S.fail=errText(e);render('all');
-  });
+  return call('boot',TODAY_YM).then(applyBoot,function(e){$('#refresh').disabled=false;S.fail=errText(e);render('all')});
 }
 /* 저장 요청: 돌아온 달 자료와 설정으로 화면을 다시 그린다 */
 function mutate(fn,args){
@@ -548,7 +523,7 @@ function delta(v,b){if(!b)return '';var d=v-b;if(d>0)return '<span class="neg nu
 /* ---------- 입력 탭 ---------- */
 function renderInputAux(){
   var c=cfg(),idx=Core.index(c),st=mstate(TODAY_YM),b=[];
-  if(S.fail)b.push('<div class="note warn">'+esc(S.fail)+'<div class="btnrow"><button type="button" class="btn small" data-do="retry">다시 연결하기</button><button type="button" class="btn small ghost" data-do="regate">연결 정보 다시 넣기</button></div></div>');
+  if(S.fail)b.push('<div class="note warn">'+esc(S.fail)+'<div class="btnrow"><button type="button" class="btn small" data-do="retry">다시 연결하기</button>'+(S.fixedApi?'':'<button type="button" class="btn small ghost" data-do="regate">장부 주소 다시 넣기</button>')+'</div></div>');
   $('#banners').innerHTML=b.join('');
   $('#banners').hidden=!b.length;
   var items=Core.items(st.data).sort(function(a,b){return (b.at-a.at)||(b.d-a.d)}),todaySum=0,dd=+TODAY.slice(8);
@@ -693,7 +668,7 @@ function renderSetup(){
   h+='<div class="card"><p class="h2">예산</p><p>새로 시작하는 달에 쓸 기본 예산이에요. 특정 달의 예산은 월별 탭에서 고쳐요.</p><button type="button" class="btn" data-do="budget-default"'+(ro?' disabled':'')+'>기본 예산 고치기</button></div>';
   var fx=(c.fixed||[]).map(function(r,i){return {r:r,i:i}}).sort(function(a,b){return (a.r.k===b.r.k?0:(a.r.k==='w'?-1:1))||(a.r.n-b.r.n)||(a.i-b.i)});
   h+='<div class="card"><p class="h2">고정지출 <span>날짜가 되면 자동 기록</span></p>'+(fx.length?'<div class="ledger">'+fx.map(function(x){var r=x.r;return '<button type="button" class="row" data-fixed="'+x.i+'"'+(ro?' disabled':'')+'><span class="r-t">'+esc(r.t)+'</span><span class="r-m">'+esc(ruleLabel(r)+' · '+r.s+' · '+r.p)+'</span><span class="r-a num">'+won(r.a)+'</span></button>'}).join('')+'</div>':'<p>아직 넣은 고정지출이 없어요.</p>')+'<p>앱을 열 때, 밀린 날짜까지 한꺼번에 내역에 적어요. 그 달에 없는 날짜(예: 31일)는 마지막 날에 적어요. 적힌 내역은 내역 탭에서 고치거나 지울 수 있어요.</p><button type="button" class="btn" data-do="fixed-add"'+(ro?' disabled':'')+'>고정지출 넣기</button></div>';
-  h+='<div class="card"><p class="h2">장부 연결</p><p>기록은 구글 시트의 ‘내역’, ‘월별’, ‘설정’, ‘고정지출’ 탭에 쌓여요. 시트에서 직접 고친 뒤에는 위의 새로고침을 눌러 주세요.</p>'+(/^https:\/\/docs\.google\.com\//.test(S.url)?'<a class="btn linkbtn" href="'+esc(S.url)+'" target="_blank" rel="noopener">구글 시트 열기</a>':'')+'<button type="button" class="btn" data-do="copylink">다른 기기 연결 링크 복사</button><p>이 링크를 다른 휴대폰에서 열고 비밀번호를 넣으면 같은 장부에 연결돼요. 링크와 비밀번호는 함께 쓰는 사람에게만 알려 주세요.</p><button type="button" class="btn" data-do="changepw">비밀번호 바꾸기</button><button type="button" class="btn ghost danger" data-do="logout">이 기기 연결 끊기</button></div>';
+  h+='<div class="card"><p class="h2">장부 연결</p><p>기록은 구글 시트의 ‘내역’, ‘월별’, ‘설정’, ‘고정지출’ 탭에 쌓여요. 시트에서 직접 고친 뒤에는 위의 새로고침을 눌러 주세요.</p>'+(/^https:\/\/docs\.google\.com\//.test(S.url)?'<a class="btn linkbtn" href="'+esc(S.url)+'" target="_blank" rel="noopener">구글 시트 열기</a>':'')+(S.fixedApi?'<p>이 사이트를 여는 기기는 모두 이 장부에 바로 연결돼요.</p>':'<button type="button" class="btn" data-do="copylink">다른 기기 연결 링크 복사</button><p>이 링크를 다른 휴대폰에서 한 번 열면 그 기기도 같은 장부에 연결돼요. 링크는 함께 쓰는 사람에게만 알려 주세요.</p><button type="button" class="btn ghost danger" data-do="logout">이 기기 연결 끊기</button>')+'</div>';
   $('#setup').innerHTML=h;
 }
 function ruleLabel(r){return r.k==='w'?'매주 '+WD[r.n]+'요일':'매달 '+r.n+'일'}
@@ -710,17 +685,6 @@ function openFixed(i){
     save(next,cur?'고정지출을 고쳤어요.':'고정지출을 넣었어요.');
   },onDelete:cur?function(){var next=clone(list);next.splice(i,1);save(next,'고정지출을 뺐어요.')}:null});
   if(cur)f.set({a:cur.a,t:cur.t,s:cur.s,p:cur.p,k:cur.k,n:cur.n});
-}
-function openChangePw(){
-  var body=openSheet('비밀번호 바꾸기','<div class="fld"><label for="npw1">새 비밀번호 (6자 이상)</label><input id="npw1" type="password" autocomplete="new-password"></div><div class="fld"><label for="npw2">새 비밀번호 한 번 더</label><input id="npw2" type="password" autocomplete="new-password"></div><p class="empty" style="padding:0">바꾸면 다른 기기에서는 새 비밀번호를 다시 넣어야 해요.</p><p class="err" id="npwErr" hidden></p><button type="button" class="btn primary" id="npwGo">비밀번호 바꾸기</button>');
-  $('#npwGo',body).addEventListener('click',function(){
-    var a=$('#npw1',body).value,b=$('#npw2',body).value,er=$('#npwErr',body),btn=this;
-    function bad(m){er.textContent=m;er.hidden=false;btn.disabled=false}
-    if(a.length<6){bad('비밀번호는 6자 이상이에요.');return}
-    if(a!==b){bad('두 비밀번호가 서로 달라요.');return}
-    btn.disabled=true;
-    mutate('changePw',[a]).then(function(){S.pw=a;store('ledger.pw',a);closeSheet();toast('비밀번호를 바꿨어요.')},function(e){bad(errText(e))});
-  });
 }
 function copyLink(){
   var link=location.origin+location.pathname+'#u='+encodeURIComponent(S.api);
@@ -804,11 +768,10 @@ function bindUI(){
     if((b=t.closest('[data-do]'))){
       var a=b.dataset.do;
       if(a==='retry')refresh();
-      else if(a==='regate'){openGate.askUrl=true;openGate()}
+      else if(a==='regate')openGate();
       else if(a==='fixed-add')openFixed(null);
       else if(a==='copylink')copyLink();
-      else if(a==='changepw')openChangePw();
-      else if(a==='logout')confirmSheet('연결 끊기','이 기기에 저장된 웹 앱 주소와 비밀번호를 지울까요? 장부의 기록은 그대로 남아요.','연결 끊기',function(){store('ledger.api',null);store('ledger.pw',null);S.api='';S.pw='';S.ready=false;S.cfg=null;S.months={};openGate.askUrl=true;openGate();render('all')});
+      else if(a==='logout')confirmSheet('연결 끊기','이 기기에 저장된 장부 주소를 지울까요? 장부의 기록은 그대로 남아요.','연결 끊기',function(){store('ledger.api',null);S.api='';S.ready=false;S.cfg=null;S.months={};openGate();render('all')});
       else if(a==='income')openIncome();
       else if(a==='budget-month')openBudget('month');
       else if(a==='budget-default')openBudget('default');
@@ -840,11 +803,19 @@ function c2(gi){return (cfg().groups||[])[gi]||{subs:[]}}
 bindUI();
 showTab('input');
 (function(){
-  var m=(location.hash||'').match(/^#u=(.+)$/),fromLink='';
+  var m=(location.hash||'').match(/^#u=(.+)$/),fromLink='',fixed=typeof window.LEDGER_API==='string'?window.LEDGER_API.trim():'';
   if(m){try{fromLink=decodeURIComponent(m[1])}catch(e){}}
-  S.api=stored('ledger.api')||(API_RE.test(fromLink)?fromLink:'');
-  S.pw=stored('ledger.pw');
-  if(S.api&&S.pw)boot();else openGate();
+  if(!API_RE.test(fixed))fixed='';
+  S.fixedApi=!!fixed;
+  S.api=fixed||stored('ledger.api')||(API_RE.test(fromLink)?fromLink:'');
+  if(S.api&&!fixed)store('ledger.api',S.api);
+  if(S.api)boot();else openGate();
+  window.addEventListener('hashchange',function(){
+    if(S.api)return;
+    var h=(location.hash||'').match(/^#u=(.+)$/),u='';
+    if(h){try{u=decodeURIComponent(h[1])}catch(e){}}
+    if(API_RE.test(u)){S.api=u;store('ledger.api',u);$('#gate').hidden=true;boot()}
+  });
 })();
 })();
 </script>
