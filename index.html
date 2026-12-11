@@ -93,9 +93,16 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .amt-row{display:flex;align-items:flex-end;gap:10px}
 .amt-row .amt-line{flex:1;min-width:0}
 .mg-go{flex:none;width:52px;height:52px;border:1.5px solid var(--accent);border-radius:10px;background:var(--card);color:var(--accent);font-size:28px;font-weight:500;line-height:1;padding:0}
-.mg-go.on{background:var(--accent);color:var(--on-accent)}
-.mg-note{margin:8px 0 0;width:100%;padding:8px 10px;border-left:3px solid var(--accent);background:var(--paper);border-radius:6px;font-size:13px;color:var(--muted)}
-.mg-note b{color:var(--ink)}
+.mg-go:active{background:var(--accent);color:var(--on-accent)}
+.parts{display:flex;flex-direction:column;gap:6px}
+.parts:not(:empty){margin-top:10px}
+.part{display:flex;align-items:center;gap:8px;padding-right:62px}
+.part>span{color:var(--accent);font-size:20px;font-weight:600;width:16px;text-align:center}
+.part>span.won{color:var(--muted);font-size:15px;font-weight:500;width:auto}
+.part .pin{flex:1;min-width:0;min-height:44px;border:0;border-bottom:1.5px solid var(--accent);background:transparent;text-align:right;font-size:24px;font-weight:600;padding:0 2px;outline:none}
+.part .pin-x{flex:none;width:32px;height:32px;border:1px solid var(--rule);border-radius:16px;background:var(--card);color:var(--muted);font-size:16px;line-height:1;padding:0;margin-right:-50px}
+.ptotal{margin:10px 0 0;text-align:right;font-size:14px;color:var(--muted)}
+.ptotal b{font-size:20px;color:var(--accent)}
 </style>
 <section id="tab-input" class="pane">
   <div id="banners"></div>
@@ -328,7 +335,7 @@ var WD=['일','월','화','수','목','금','토'];
 var TABS=['input','history','month','year','setup'];
 var FALLBACK={v:1,groups:[],pays:[],incomes:[],budget:[]};
 var S={tab:'input',view:TODAY_YM,year:NOW.getFullYear(),cfg:null,ready:false,fail:null,busy:0,api:'',fixedApi:false,syncing:false,seq:0,months:{},filter:'',q:'',yearData:null,yearState:'idle',url:'',lastSync:0};
-var addForm=null,toastTimer=null,BUILD='12-11 20:40';
+var addForm=null,toastTimer=null,BUILD='12-11 21:00';
 
 function cfg(){return S.cfg||FALLBACK}
 function mstate(k){return S.months[k]||(S.months[k]={data:null,loaded:false,loading:false,error:false})}
@@ -463,8 +470,8 @@ function chip(k,v,on){return '<button type="button" class="chip'+(on?' on':'')+'
 function makeForm(root,pfx,opt){
   var st={g:null,s:null,p:null,wg:null,wp:null};
   root.innerHTML=
-    '<div class="amt"><label for="'+pfx+'amt">금액</label>'+(opt.merge?'<div class="amt-row">':'')+'<div class="amt-line"><input id="'+pfx+'amt" class="num" inputmode="numeric" autocomplete="off" placeholder="0" enterkeyhint="done"><span>원</span></div>'+
-    (opt.merge?'<button type="button" class="mg-go" data-act="merge" aria-pressed="false" aria-label="같은 내역에 더하기" title="같은 내역에 더하기">+</button></div><p class="mg-note" data-role="mnote" hidden></p>':'')+(opt.addable?'<div class="addrow" data-role="add"></div>':'')+'</div>'+
+    '<div class="amt"><label for="'+pfx+'amt">금액</label>'+(opt.plus?'<div class="amt-row">':'')+'<div class="amt-line"><input id="'+pfx+'amt" class="num" inputmode="numeric" autocomplete="off" placeholder="0" enterkeyhint="done"><span>원</span></div>'+
+    (opt.plus?'<button type="button" class="mg-go" data-act="plus" aria-label="금액 칸 하나 더 넣기" title="금액 더하기">+</button></div><div class="parts" data-role="parts"></div><p class="ptotal num" data-role="ptotal" hidden></p>':'')+(opt.addable?'<div class="addrow" data-role="add"></div>':'')+'</div>'+
     '<div class="fld"><label for="'+pfx+'txt">내용</label><input id="'+pfx+'txt" type="text" autocomplete="off" maxlength="60"></div>'+
     '<div class="fld"><span class="lab">분류</span><div class="chips" data-role="g"></div><div class="chips sub" data-role="s"></div></div>'+
     '<div class="fld"><span class="lab">결제수단</span><div class="paygrid" data-role="p"></div></div>'+
@@ -515,21 +522,36 @@ function makeForm(root,pfx,opt){
       return named?'<span class="pg-l">'+esc(x.name)+'</span><div class="chips">'+chips+'</div>':chips;
     }).join('');
     $$('[data-act]',root).forEach(function(b){b.disabled=readOnly()});
-    mnote();
   }
-  /* 같은 내역에 더하기: 켜져 있으면 저장할 때 어느 내역에 더해질지 미리 보여 준다 */
-  var mBtn=$('[data-act=merge]',root),mNote=$('[data-role=mnote]',root);
-  function peek(){return {a:parseInt(digits(amt.value),10)||0,t:txt.value.trim()||st.s||'',s:st.s,date:date?date.value:''}}
-  function mnote(){
-    if(!mBtn)return;
-    mBtn.classList.toggle('on',!!st.m);mBtn.setAttribute('aria-pressed',st.m?'true':'false');
-    mNote.hidden=!st.m;if(st.m)mNote.innerHTML=opt.merge(peek());
+  /* + 버튼: 금액 칸을 하나씩 더 붙이고, 모든 칸의 합계를 금액으로 쓴다 */
+  var parts=$('[data-role=parts]',root),ptotal=$('[data-role=ptotal]',root);
+  function money(i){return parseInt(digits(i.value),10)||0}
+  function pins(){return parts?$$('.pin',parts):[]}
+  function total(){return pins().reduce(function(a,i){return a+money(i)},money(amt))}
+  function showTotal(){
+    if(!ptotal)return;
+    var ps=pins();ptotal.hidden=!ps.length;if(!ps.length)return;
+    var nums=[money(amt)].concat(ps.map(money)).filter(function(n){return n>0});
+    ptotal.innerHTML=(nums.length>1?nums.map(won).join(' + ')+' = ':'')+'합계 <b>'+won(total())+'</b>원';
   }
-  function setMerge(on){st.m=!!on;mnote()}
+  function addPart(){
+    var ps=pins(),last=ps[ps.length-1];
+    if(!money(amt)){amt.focus();return}
+    if(last&&!money(last)){last.focus();return}
+    var row=document.createElement('div');row.className='part';
+    row.innerHTML='<span>+</span><input class="num pin" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="더할 금액"><span class="won">원</span><button type="button" class="pin-x" aria-label="이 금액 빼기">×</button>';
+    parts.appendChild(row);
+    var inp=$('.pin',row);
+    inp.addEventListener('input',function(){var d=digits(inp.value).replace(/^0+/,'').slice(0,11);inp.value=d?won(d):'';showTotal()});
+    inp.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();inp.blur();opt.onSave()}});
+    $('.pin-x',row).addEventListener('click',function(){row.remove();showTotal()});
+    showTotal();inp.focus();
+  }
+  function clearParts(){if(parts){parts.innerHTML='';showTotal()}}
   function fail(m){err.textContent=m;err.hidden=false;return null}
   function get(){
     err.hidden=true;
-    var a=parseInt(digits(amt.value),10);
+    var a=total();
     if(!a)return fail('금액을 입력해 주세요.');
     if(!st.s)return fail('분류에서 세부 항목을 골라 주세요.');
     if(!st.p)return fail('결제수단을 골라 주세요.');
@@ -538,7 +560,7 @@ function makeForm(root,pfx,opt){
     return {a:a,t:txt.value.trim()||st.s,s:st.s,p:st.p,date:date.value};
   }
   function set(v){
-    if(v.a!=null)amt.value=v.a?won(v.a):'';
+    if(v.a!=null){clearParts();amt.value=v.a?won(v.a):''}
     if(v.t!=null)txt.value=v.t;
     if(v.date&&date){date.value=v.date;showDate()}
     if(v.k&&kind){kind.value=v.k;fillN(v.n)}
@@ -548,9 +570,7 @@ function makeForm(root,pfx,opt){
     if(v.s!=null){st.s=v.s;var g=Core.index(cfg())[v.s];if(g)st.g=g.name}
     err.hidden=true;draw();
   }
-  amt.addEventListener('input',function(){var d=digits(amt.value).replace(/^0+/,'').slice(0,11);amt.value=d?won(d):'';mnote()});
-  txt.addEventListener('input',mnote);
-  if(date){date.addEventListener('input',mnote);date.addEventListener('change',mnote)}
+  amt.addEventListener('input',function(){var d=digits(amt.value).replace(/^0+/,'').slice(0,11);amt.value=d?won(d):'';showTotal()});
   amt.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();amt.blur();opt.onSave()}});
   root.addEventListener('click',function(e){
     var b=e.target.closest('button');if(!b||!root.contains(b))return;
@@ -559,50 +579,15 @@ function makeForm(root,pfx,opt){
     else if(b.dataset.p!=null){st.p=b.dataset.p;st.wp=st.p;draw()}
     else if(b.dataset.act==='save')opt.onSave();
     else if(b.dataset.act==='del')opt.onDelete();
-    else if(b.dataset.act==='merge')setMerge(!st.m);
+    else if(b.dataset.act==='plus')addPart();
   });
   draw();
-  return {get:get,set:set,draw:draw,state:st,mnote:mnote,setMerge:setMerge,clear:function(){amt.value='';txt.value='';err.hidden=true},error:fail};
-}
-/* 같은 달에서 내용·분류가 같은 내역 가운데 가장 최근 것 */
-function findSame(k,t,s){
-  return Core.items(mstate(k).data).filter(function(it){return it.id.indexOf('tmp')!==0&&it.t===t&&it.s===s})
-    .sort(function(a,b){return (b.d-a.d)||(b.at-a.at)})[0]||null;
-}
-function mergePreview(v){
-  if(!v.s)return '분류에서 세부 항목을 고르면 이 달에서 같은 내역을 찾아요.';
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(v.date))return '날짜를 골라 주세요.';
-  var k=v.date.slice(0,7),st=mstate(k);
-  if(!st.loaded||st.loading){watch(k);return esc(ymLabel(k))+' 기록을 불러오는 중이에요…'}
-  if(st.error)return esc(ymLabel(k))+' 기록을 불러오지 못했어요. 새로고침을 눌러 주세요.';
-  var it=findSame(k,v.t,v.s),name='‘'+esc(v.t)+' · '+esc(v.s)+'’';
-  if(!it)return esc(ymLabel(k))+'에 '+name+' 내역이 없어서 새로 적어요.';
-  return Core.parseYm(k).m+'/'+it.d+' '+name+' <b class="num">'+won(it.a)+'</b>원에 더해요'+(v.a?' → 합계 <b class="num">'+won(it.a+v.a)+'</b>원':'')+'<br>날짜와 결제수단은 기존 내역 그대로예요.';
-}
-function submitMerge(v,k,it){
-  var st=mstate(k),backup=st.data,sum=it.a+v.a,d=clone(backup);
-  d.items[it.id].a=sum;st.data=d;
-  saveLast({g:addForm.state.g,s:v.s,p:v.p});
-  addForm.clear();addForm.setMerge(false);render('month');
-  var base={t:it.t,s:it.s,p:it.p,date:k+'-'+Core.pad(it.d)};
-  mutate('update',[it.id,Object.assign({a:sum},base)]).then(function(){
-    toast(it.t+'에 '+won(v.a)+'원을 더해 '+won(sum)+'원이 됐어요.','되돌리기',function(){
-      mutate('update',[it.id,Object.assign({a:it.a},base)]).then(function(){toast('되돌렸어요.')},function(e){toast(errText(e))});
-    });
-  },function(e){
-    st.data=backup;addForm.set({a:v.a,t:v.t});addForm.setMerge(true);addForm.error(errText(e));render('month');
-  });
+  return {get:get,set:set,draw:draw,state:st,clear:function(){clearParts();amt.value='';txt.value='';err.hidden=true},error:fail};
 }
 function submitAdd(){
   if(!S.ready){addForm.error(S.fail||'아직 장부를 불러오는 중이에요.');return}
   var v=addForm.get();if(!v)return;
   var k=v.date.slice(0,7),st=mstate(k),tmp='tmp'+Date.now();
-  if(addForm.state.m){
-    if(!st.loaded||st.loading||st.error){watch(k,st.error);addForm.error(ymLabel(k)+' 기록을 불러오는 중이에요. 잠시 뒤에 다시 눌러 주세요.');return}
-    var same=findSame(k,v.t,v.s);
-    if(same){submitMerge(v,k,same);return}
-    addForm.setMerge(false);
-  }
   if(st.loaded&&st.data){var d=clone(st.data);d.items[tmp]={d:+v.date.slice(8),t:v.t,s:v.s,p:v.p,a:v.a,at:9e9};st.data=d}
   saveLast({g:addForm.state.g,s:v.s,p:v.p});
   addForm.clear();render('month');
@@ -852,7 +837,7 @@ function toast(msg,act,fn){
 
 /* ---------- 그리기 · 이동 ---------- */
 function render(what){
-  if(what==='all'&&addForm)addForm.draw();else if(addForm)addForm.mnote();
+  if(what==='all'&&addForm)addForm.draw();
   renderInputAux();
   if(S.tab==='history'||S.tab==='month')renderMbars();
   if(S.tab==='history')renderHistory();
@@ -876,7 +861,7 @@ function refresh(){
 }
 function bindUI(){
   var d=new Date();$('#todayLabel').textContent=(d.getMonth()+1)+'월 '+d.getDate()+'일 '+WD[d.getDay()]+'요일';
-  addForm=makeForm($('#addForm'),'a',{label:'지출 저장',onSave:submitAdd,merge:mergePreview});
+  addForm=makeForm($('#addForm'),'a',{label:'지출 저장',onSave:submitAdd,plus:true});
   var last=loadLast();addForm.set({wg:last.g||null,wp:last.p||null});
   $('#refresh').addEventListener('click',refresh);
   $('.tabs').addEventListener('click',function(e){var b=e.target.closest('button[data-tab]');if(b)showTab(b.dataset.tab)});
