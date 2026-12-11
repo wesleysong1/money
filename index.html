@@ -219,7 +219,13 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .sheet-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .sheet-h h2{font:700 18px/1.3 var(--f-display);margin:0}
 .sheet .entry{border:0;padding:0;background:transparent}
-.numrow{display:grid;grid-template-columns:1fr 150px;gap:8px;align-items:center;font-size:15px}
+.numrow{display:grid;grid-template-columns:minmax(0,1fr) 130px 42px;gap:8px;align-items:center;font-size:15px}
+.ad-go{min-height:42px;border:1px solid var(--rule);border-radius:8px;background:var(--card);font-size:20px;line-height:1;color:var(--accent);padding:0}
+.addrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.numrow .addrow{grid-column:1/-1;justify-content:flex-end}
+.addrow .ad-in{flex:1;min-width:110px;max-width:200px;min-height:40px;border:1px solid var(--accent);border-radius:8px;background:var(--card);padding:0 10px;text-align:right;font-size:16px}
+input.summed{color:var(--accent)}
+.amt .addrow{margin-top:8px;justify-content:flex-end}
 .numrow input{min-height:42px;border:1px solid var(--rule);border-radius:8px;background:var(--card);padding:0 10px;text-align:right;font-size:16px;width:100%}
 .numgrp{font:700 14px var(--f-display);margin:8px 0 0;padding-top:10px;border-top:1px dashed var(--rule)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(70px + env(safe-area-inset-bottom));background:var(--ink);color:var(--paper);padding:10px 14px;border-radius:10px;font-size:14px;display:flex;gap:12px;align-items:center;z-index:30;max-width:calc(100% - 32px)}
@@ -316,7 +322,7 @@ var WD=['일','월','화','수','목','금','토'];
 var TABS=['input','history','month','year','setup'];
 var FALLBACK={v:1,groups:[],pays:[],incomes:[],budget:[]};
 var S={tab:'input',view:TODAY_YM,year:NOW.getFullYear(),cfg:null,ready:false,fail:null,busy:0,api:'',fixedApi:false,syncing:false,seq:0,months:{},filter:'',q:'',yearData:null,yearState:'idle',url:'',lastSync:0};
-var addForm=null,toastTimer=null,BUILD='12-09 20:47';
+var addForm=null,toastTimer=null,BUILD='12-11 20:15';
 
 function cfg(){return S.cfg||FALLBACK}
 function mstate(k){return S.months[k]||(S.months[k]={data:null,loaded:false,loading:false,error:false})}
@@ -410,6 +416,37 @@ function mutate(fn,args){
   },function(e){setBusy(-1);throw e});
 }
 
+/* ---------- 기존 금액에 더하기: 더할 금액만 적으면 합계가 원래 칸에 들어간다 ---------- */
+function startAdd(main,box,restore){
+  var base=parseInt(digits(main.value),10)||0;
+  main.readOnly=true;main.classList.add('summed');
+  box.innerHTML='<span>기존 <b class="num">'+won(base)+'</b> +</span><input class="num ad-in" inputmode="numeric" autocomplete="off" placeholder="더할 금액" aria-label="기존 금액에 더할 금액"><button type="button" class="btn small ghost ad-x">취소</button>';
+  var inp=$('.ad-in',box);
+  function end(){main.readOnly=false;main.classList.remove('summed');box._end=null;restore(box)}
+  box._end=end;
+  inp.addEventListener('input',function(){
+    var d=digits(inp.value).replace(/^0+/,'').slice(0,11);inp.value=d?won(d):'';
+    var s=base+(parseInt(d,10)||0);main.value=s?won(s):'';
+  });
+  inp.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();inp.blur()}});
+  $('.ad-x',box).addEventListener('click',function(){main.value=base?won(base):'';end()});
+  inp.focus();
+}
+function endAllAdds(root){$$('.addrow',root).forEach(function(b){if(b._end)b._end()})}
+function addPlusButtons(body){
+  $$('.numrow',body).forEach(function(row){
+    var main=$('input[data-k]',row),lab=$('label',row);if(!main)return;
+    var go=document.createElement('button');go.type='button';go.className='ad-go';go.textContent='+';
+    go.setAttribute('aria-label',(lab?lab.textContent:'')+' 기존 금액에 더하기');
+    row.appendChild(go);
+    go.addEventListener('click',function(){
+      if($('.addrow',row))return;
+      var box=document.createElement('div');box.className='addrow';row.appendChild(box);go.disabled=true;
+      startAdd(main,box,function(b){b.remove();go.disabled=false});
+    });
+  });
+}
+
 /* ---------- 입력 폼 ---------- */
 function loadLast(){try{return JSON.parse(localStorage.getItem('ledger.last')||'{}')||{}}catch(e){return {}}}
 function saveLast(v){try{localStorage.setItem('ledger.last',JSON.stringify(v))}catch(e){}}
@@ -420,7 +457,7 @@ function chip(k,v,on){return '<button type="button" class="chip'+(on?' on':'')+'
 function makeForm(root,pfx,opt){
   var st={g:null,s:null,p:null,wg:null,wp:null};
   root.innerHTML=
-    '<div class="amt"><label for="'+pfx+'amt">금액</label><div class="amt-line"><input id="'+pfx+'amt" class="num" inputmode="numeric" autocomplete="off" placeholder="0" enterkeyhint="done"><span>원</span></div></div>'+
+    '<div class="amt"><label for="'+pfx+'amt">금액</label><div class="amt-line"><input id="'+pfx+'amt" class="num" inputmode="numeric" autocomplete="off" placeholder="0" enterkeyhint="done"><span>원</span></div>'+(opt.addable?'<div class="addrow" data-role="add"></div>':'')+'</div>'+
     '<div class="fld"><label for="'+pfx+'txt">내용</label><input id="'+pfx+'txt" type="text" autocomplete="off" maxlength="60"></div>'+
     '<div class="fld"><span class="lab">분류</span><div class="chips" data-role="g"></div><div class="chips sub" data-role="s"></div></div>'+
     '<div class="fld"><span class="lab">결제수단</span><div class="paygrid" data-role="p"></div></div>'+
@@ -430,6 +467,8 @@ function makeForm(root,pfx,opt){
   var amt=$('#'+pfx+'amt',root),txt=$('#'+pfx+'txt',root),date=$('#'+pfx+'date',root),err=$('[data-role=err]',root);
   var R={g:$('[data-role=g]',root),s:$('[data-role=s]',root),p:$('[data-role=p]',root)};
   var kind=$('#'+pfx+'kind',root),nsel=$('#'+pfx+'n',root);
+  var addBox=$('[data-role=add]',root),ADD_TRIG='<button type="button" class="btn small ghost ad-start">＋ 기존 금액에 더하기</button>';
+  if(addBox){addBox.innerHTML=ADD_TRIG;addBox.addEventListener('click',function(e){if(e.target.closest('.ad-start'))startAdd(amt,addBox,function(b){b.innerHTML=ADD_TRIG})})}
   function fillN(v){
     var o='',i;
     if(kind.value==='w'){for(i=0;i<7;i++)o+='<option value="'+i+'">'+WD[i]+'요일</option>'}
@@ -535,7 +574,7 @@ function openEdit(k,id){
   if(String(id).indexOf('tmp')===0){toast('저장이 끝난 뒤에 고칠 수 있어요.');return}
   var st=mstate(k),it=Core.items(st.data).filter(function(x){return x.id===id})[0];if(!it)return;
   var body=openSheet('내역 고치기','<div class="entry" id="editForm"></div>');
-  var f=makeForm($('#editForm',body),'e',{label:'고친 내용 저장',onSave:function(){
+  var f=makeForm($('#editForm',body),'e',{label:'고친 내용 저장',addable:true,onSave:function(){
     var v=f.get();if(!v)return;
     $$('[data-act]',body).forEach(function(b){b.disabled=true});
     mutate('update',[id,v]).then(function(){closeSheet();toast('고친 내용을 저장했어요.')},function(e){$$('[data-act]',body).forEach(function(b){b.disabled=false});f.error(errText(e))});
@@ -627,7 +666,7 @@ function renderMonth(){
 function bindMoneyInputs(root){root.addEventListener('input',function(e){var i=e.target;if(i.matches&&i.matches('input[data-k]')){var d=digits(i.value).replace(/^0+/,'').slice(0,11);i.value=d?won(d):''}})}
 function numSheet(title,intro,rowsHTML,saveLabel,onSave){
   var body=openSheet(title,intro+rowsHTML+'<p class="err" id="numErr" hidden></p><button type="button" class="btn primary" id="numSave">'+esc(saveLabel)+'</button>');
-  bindMoneyInputs(body);
+  bindMoneyInputs(body);addPlusButtons(body);
   $('#numSave',body).addEventListener('click',function(){
     var btn=this,list=[];$$('input[data-k]',body).forEach(function(i){list.push([i.dataset.k,parseInt(digits(i.value),10)||0])});
     btn.disabled=true;
@@ -651,6 +690,7 @@ function openBudget(target){
   if(pb)pb.addEventListener('click',function(){
     var pk=Core.addMonth(k,-1),ps=mstate(pk),note=$('#budNote',body);
     function fill(doc){
+      endAllAdds(body);
       var own=!!(doc&&doc.budget&&doc.budget.length),b=Core.obj(own?doc.budget:cfg().budget);
       $$('input[data-k]',body).forEach(function(i){var v=b[i.dataset.k];i.value=v?won(v):''});
       note.textContent=(own?ymLabel(pk)+' 예산을 불러왔어요.':ymLabel(pk)+'에는 따로 정한 예산이 없어서 기본 예산을 불러왔어요.')+' 예산 저장을 눌러야 적용돼요.';
@@ -717,7 +757,7 @@ function openFixed(i){
     $$('[data-act]',body).forEach(function(b){b.disabled=true});
     mutate('saveFixed',[next]).then(function(){closeSheet();toast(msg)},function(e){$$('[data-act]',body).forEach(function(b){b.disabled=false});f.error(errText(e))});
   }
-  f=makeForm($('#fixForm',body),'x',{label:cur?'고친 내용 저장':'고정지출 저장',rule:true,onSave:function(){
+  f=makeForm($('#fixForm',body),'x',{label:cur?'고친 내용 저장':'고정지출 저장',rule:true,addable:!!cur,onSave:function(){
     var v=f.get();if(!v)return;
     var next=clone(list);if(cur)next[i]=v;else next.push(v);
     save(next,cur?'고정지출을 고쳤어요.':'고정지출을 넣었어요.');
